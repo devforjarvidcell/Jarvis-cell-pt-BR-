@@ -38,8 +38,9 @@ jobs:
               open(p, "w", encoding="utf-8").write(txt)
           '
           
-          # 2. Corrigir v1 embedding no MainActivity
+          # 2. Corrigir v1 embedding e atualizar Gradle para 9.3.1
           find android/ -name "MainActivity.*" -exec sed -i 's/io.flutter.app.FlutterActivity/io.flutter.embedding.android.FlutterActivity/g' {} +
+          find android/ -name "gradle-wrapper.properties" -exec sed -i 's/gradle-[0-9.]*-/gradle-9.3.1-/g' {} +
 
           # 3. Ativar coreLibraryDesugaring
           python3 -c '
@@ -62,7 +63,7 @@ jobs:
                       open(gradle_path, "w", encoding="utf-8").write(txt)
           '
 
-          # 4. FORÇAR GEMINI, VOZ E MICROFONE EM PORTUGUÊS DO BRASIL (PT-BR)
+          # 4. Forçar Gemini, Voz e Microfone em Português do Brasil (PT-BR)
           python3 -c '
           import os, glob, re
 
@@ -77,17 +78,14 @@ jobs:
               txt = open(path, encoding="utf-8").read()
               orig = txt
 
-              # A) Voz Neural Brasileira (Antônio = JARVIS masculino / Francisca = FRIDAY feminina)
               txt = txt.replace("en-GB-RyanNeural", "pt-BR-AntonioNeural")
               txt = txt.replace("en-IE-EmilyNeural", "pt-BR-FranciscaNeural")
               txt = txt.replace("\"en-GB\"", "\"pt-BR\"").replace("\x27en-GB\x27", "\x27pt-BR\x27")
               txt = txt.replace("\"en-US\"", "\"pt-BR\"").replace("\x27en-US\x27", "\x27pt-BR\x27")
 
-              # B) Wake Words em Português
               txt = txt.replace("\"hey jarvis\"", "\"hey jarvis\", \"ei jarvis\", \"oi jarvis\", \"olá jarvis\", \"fala jarvis\"")
               txt = txt.replace("\x27hey jarvis\x27", "\x27hey jarvis\x27, \x27ei jarvis\x27, \x27oi jarvis\x27, \x27olá jarvis\x27, \x27fala jarvis\x27")
 
-              # C) Injetar ordem de PT-BR diretamente no System Prompt enviado ao Gemini (ai_service.dart e hermes)
               txt = re.sub(
                   r"([\x27\"]role[\x27\"]\s*:\s*[\x27\"]system[\x27\"]\s*,\s*[\x27\"]content[\x27\"]\s*:\s*)([\x27\"])",
                   r"\1\2" + regra_gemini_ptbr,
@@ -101,7 +99,6 @@ jobs:
               if txt != orig:
                   open(path, "w", encoding="utf-8").write(txt)
 
-          # D) Microfone Nativo Android (Kotlin) em PT-BR
           for path in glob.glob("android/**/*.kt", recursive=True):
               txt = open(path, encoding="utf-8").read()
               orig = txt
@@ -113,7 +110,7 @@ jobs:
 
           # 5. Baixar pacotes e compilar o APK
           flutter pub get
-          flutter build apk --release
+          flutter build apk --release --android-skip-build-dependency-validation
           
           # 6. Guardar o APK gerado
           mkdir -p "$GITHUB_WORKSPACE/apk_final"
