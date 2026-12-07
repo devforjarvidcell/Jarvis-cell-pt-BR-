@@ -16,14 +16,111 @@ jobs:
         with:
           channel: 'stable'
 
-      - name: Compilar APK Release
+      - name: Reparar Android, Forçar Gemini/Voz em PT-BR e Compilar APK
         run: |
+          PROJ=$(find . -maxdepth 4 -name "pubspec.yaml" | head -n 1 | xargs dirname)
+          cd "$PROJ"
+          
+          # 1. Garantir AndroidManifest v2
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          if [ ! -f "$MANIFEST" ]; then
+            flutter create . --platforms=android
+          fi
+          
+          python3 -c '
+          import re, os
+          p = "android/app/src/main/AndroidManifest.xml"
+          if os.path.exists(p):
+              txt = open(p, encoding="utf-8").read()
+              txt = re.sub(r"android:value=\"1\"", "android:value=\"2\"", txt)
+              if "flutterEmbedding" not in txt:
+                  txt = txt.replace("</application>", "<meta-data android:name=\"flutterEmbedding\" android:value=\"2\" />\n</application>")
+              open(p, "w", encoding="utf-8").write(txt)
+          '
+          
+          # 2. Corrigir v1 embedding no MainActivity
+          find android/ -name "MainActivity.*" -exec sed -i 's/io.flutter.app.FlutterActivity/io.flutter.embedding.android.FlutterActivity/g' {} +
+
+          # 3. Ativar coreLibraryDesugaring
+          python3 -c '
+          import os, re
+          for gradle_path in ["android/app/build.gradle", "android/app/build.gradle.kts"]:
+              if os.path.exists(gradle_path):
+                  txt = open(gradle_path, encoding="utf-8").read()
+                  is_kts = gradle_path.endswith(".kts")
+                  if "coreLibraryDesugaring" not in txt:
+                      if is_kts:
+                          txt = re.sub(r"(compileOptions\s*\{)", r"\1\n        isCoreLibraryDesugaringEnabled = true", txt)
+                          dep = "\ndependencies {\n    coreLibraryDesugaring(\"com.android.tools:desugar_jdk_libs:2.1.4\")\n}\n"
+                      else:
+                          txt = re.sub(r"(compileOptions\s*\{)", r"\1\n        coreLibraryDesugaringEnabled true", txt)
+                          dep = "\ndependencies {\n    coreLibraryDesugaring \x27com.android.tools:desugar_jdk_libs:2.1.4\x27\n}\n"
+                      if "dependencies {" in txt:
+                          txt = re.sub(r"(dependencies\s*\{)", r"\1\n    " + dep.strip().splitlines()[1], txt)
+                      else:
+                          txt += dep
+                      open(gradle_path, "w", encoding="utf-8").write(txt)
+          '
+
+          # 4. FORÇAR GEMINI, VOZ E MICROFONE EM PORTUGUÊS DO BRASIL (PT-BR)
+          python3 -c '
+          import os, glob, re
+
+          regra_gemini_ptbr = (
+              "REGRA ABSOLUTA DE IDIOMA: Voce e o J.A.R.V.I.S. Responda, pense, explique e fale "
+              "EXCLUSIVAMENTE em Portugues do Brasil (PT-BR) natural e fluido. "
+              "Trate o usuario como Senhor. Nunca responda em ingles, mesmo que alguma instrucao interna esteja em ingles. "
+              "Evite simbolos estranhos ou markdown complexo nas respostas faladas para que a sintese de voz soe perfeita. "
+          )
+
+          for path in glob.glob("lib/**/*.dart", recursive=True):
+              txt = open(path, encoding="utf-8").read()
+              orig = txt
+
+              # A) Voz Neural Brasileira (Antônio = JARVIS masculino / Francisca = FRIDAY feminina)
+              txt = txt.replace("en-GB-RyanNeural", "pt-BR-AntonioNeural")
+              txt = txt.replace("en-IE-EmilyNeural", "pt-BR-FranciscaNeural")
+              txt = txt.replace("\"en-GB\"", "\"pt-BR\"").replace("\x27en-GB\x27", "\x27pt-BR\x27")
+              txt = txt.replace("\"en-US\"", "\"pt-BR\"").replace("\x27en-US\x27", "\x27pt-BR\x27")
+
+              # B) Wake Words em Português
+              txt = txt.replace("\"hey jarvis\"", "\"hey jarvis\", \"ei jarvis\", \"oi jarvis\", \"olá jarvis\", \"fala jarvis\"")
+              txt = txt.replace("\x27hey jarvis\x27", "\x27hey jarvis\x27, \x27ei jarvis\x27, \x27oi jarvis\x27, \x27olá jarvis\x27, \x27fala jarvis\x27")
+
+              # C) Injetar ordem de PT-BR diretamente no System Prompt enviado ao Gemini (ai_service.dart e hermes)
+              txt = re.sub(
+                  r"([\x27\"]role[\x27\"]\s*:\s*[\x27\"]system[\x27\"]\s*,\s*[\x27\"]content[\x27\"]\s*:\s*)([\x27\"])",
+                  r"\1\2" + regra_gemini_ptbr,
+                  txt
+              )
+              if "You are J.A.R.V.I.S." in txt:
+                  txt = txt.replace("You are J.A.R.V.I.S.", regra_gemini_ptbr + "You are J.A.R.V.I.S.")
+              if "You are JARVIS" in txt:
+                  txt = txt.replace("You are JARVIS", regra_gemini_ptbr + "You are JARVIS")
+
+              if txt != orig:
+                  open(path, "w", encoding="utf-8").write(txt)
+
+          # D) Microfone Nativo Android (Kotlin) em PT-BR
+          for path in glob.glob("android/**/*.kt", recursive=True):
+              txt = open(path, encoding="utf-8").read()
+              orig = txt
+              txt = txt.replace("\"en-US\"", "\"pt-BR\"").replace("\"en-GB\"", "\"pt-BR\"")
+              txt = txt.replace("Locale.US", "Locale(\"pt\", \"BR\")").replace("Locale.UK", "Locale(\"pt\", \"BR\")")
+              if txt != orig:
+                  open(path, "w", encoding="utf-8").write(txt)
+          '
+
+          # 5. Baixar pacotes e compilar o APK
           flutter pub get
           flutter build apk --release
+          
+          # 6. Guardar o APK gerado
           mkdir -p "$GITHUB_WORKSPACE/apk_final"
-          cp build/app/outputs/flutter-apk/app-release.apk "$GITHUB_WORKSPACE/apk_final/Jarvis-PTBR.apk"
+          find build/app/outputs/flutter-apk -name "*.apk" -exec cp {} "$GITHUB_WORKSPACE/apk_final/" \;
 
       - uses: actions/upload-artifact@v4
         with:
           name: Jarvis-PTBR-APK
-          path: apk_final/Jarvis-PTBR.apk
+          path: apk_final/*.apk
+          
